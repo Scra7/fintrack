@@ -25,12 +25,26 @@ CREATE TABLE IF NOT EXISTS expenses (
 """)
 conn.commit()
 
+cursor.execute(""" 
+CREATE TABLE IF NOT EXISTS users (
+               id INTEGER PRIMARY KEY,
+               username TEXT UNIQUE,
+               password_hash TEXT,
+               admin INTEGER)
+               """)
+conn.commit()
+
 
 class Expense(BaseModel):
     date:str
     amount:int
     category:str
     description:str
+
+class Users(BaseModel):
+    username:str
+    password_hash:str
+
 
 def expense_to_dict(row):
     return{
@@ -64,6 +78,29 @@ def upload(expense: Expense):
         "category": expense.category,
         "description": expense.description
     }
+
+@app.post("/users/signup")
+def make(users: Users):
+    try:
+        cursor.execute("INSERT INTO users (username, password_hash) VALUES (?,?)",
+                    (users.username, users.password_hash))
+        conn.commit()
+        return "user created"
+    except Exception:
+        return "username taken"
+    
+@app.post("/user/login")
+def login(users: Users):
+    cursor.execute("SELECT * FROM users WHERE username =?",
+                   (users.username,))
+    row =cursor.fetchone()
+    if row is None:
+        return "User does not exsit"
+    elif row[2] == users.password_hash:
+        return "login sucessful"
+    else:
+        return "invaild username/password"
+
 
 @app.put("/expenses/{id}")
 def update(id:int,expense:Expense):
