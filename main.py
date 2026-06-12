@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
+from fastapi import UploadFile, File
 import sqlite3
 
 conn = sqlite3.connect("fintrack.db", check_same_thread=False)
@@ -57,6 +58,13 @@ def expense_to_dict(row):
 @app.get("/")
 def home():
     return ("welcome")
+
+@app.post("/upload-pdf")
+async def upload_pdf(file: UploadFile = File(...)):
+    return {
+        "filename": file.filename,
+        "content_type": file.content_type
+    }
 
 @app.get("/expenses")
 def get_Expenses():
