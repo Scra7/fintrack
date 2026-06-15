@@ -1,7 +1,11 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from fastapi import UploadFile, File
+from pypdf import PdfReader
+from io import BytesIO
 import sqlite3
+from fastapi.responses import RedirectResponse
+import re
 
 conn = sqlite3.connect("fintrack.db", check_same_thread=False)
 cursor = conn.cursor()
@@ -10,17 +14,11 @@ app = FastAPI()
 cursor.execute("""
 
 CREATE TABLE IF NOT EXISTS expenses (
-
     id INTEGER PRIMARY KEY,
-    
     date TEXT,
-
     amount INTEGER,
-
     category TEXT,
-    
     description TEXT
-            
 )
 
 """)
@@ -57,14 +55,32 @@ def expense_to_dict(row):
 
 @app.get("/")
 def home():
-    return ("welcome")
+    return RedirectResponse(url="/docs")
 
 @app.post("/upload-pdf")
 async def upload_pdf(file: UploadFile = File(...)):
+    contents = await file.read()
+    pdf = PdfReader(BytesIO(contents))
+    text = ""
+    for page in pdf.pages:
+        page_text = page.extract_text()
+        if page_text:
+            text += page_text
     return {
-        "filename": file.filename,
-        "content_type": file.content_type
-    }
+    "text": text
+}
+
+@app.post("/parse-pdf")
+async def parse_pdf(file: UploadFile = File(...)):
+    contents = await file.read()
+    pdf = PdfReader(BytesIO(contents))
+    text = ""
+    for page in pdf.pages:
+        page_text = page.extract_text()
+        if page_text:
+            text += page_text + "\n"
+    transactions = parse_transactions(text)
+    return transactions[:20]
 
 @app.get("/expenses")
 def get_Expenses():
@@ -184,3 +200,32 @@ def get_expenses_by_category(category:str):
     for r in row:
         res.append(expense_to_dict(r))
     return res
+
+def parse_transactions(text):
+    lines = text.splitlines()
+    transactions = []
+    current_date = None
+    description_lines = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        if re.match(r"\d{2}-\d{2}-\d{4}", line):
+            current_date = line
+            description_lines = []
+            continue
+        amount_match = re.search(
+            r"(\d[\d,]*\.\d{2})\s+(\d[\d,]*\.\d{2})$",
+            line
+        )
+        if current_date and not amount_match:
+            description_lines.append(line)
+        if current_date and amount_match:
+            amount = amount_match.group(1)
+            transactions.append({
+                "date": current_date,
+                "description": " ".join(description_lines),
+                "amount": amount
+            })
+            description_lines = []
+    return transactions
