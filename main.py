@@ -6,10 +6,18 @@ from io import BytesIO
 import sqlite3
 from fastapi.responses import RedirectResponse
 import re
-
+from fastapi.staticfiles import StaticFiles
 conn = sqlite3.connect("fintrack.db", check_same_thread=False)
 cursor = conn.cursor()
 app = FastAPI()
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+from fastapi.responses import FileResponse
+
+@app.get("/dashboard")
+def dashboard():
+    return FileResponse("static/index.html")
+
 
 cursor.execute("""
 
@@ -24,15 +32,6 @@ CREATE TABLE IF NOT EXISTS expenses (
 """)
 conn.commit()
 
-cursor.execute(""" 
-CREATE TABLE IF NOT EXISTS users (
-               id INTEGER PRIMARY KEY,
-               username TEXT UNIQUE,
-               password_hash TEXT,
-               admin INTEGER)
-               """)
-conn.commit()
-
 
 class Expense(BaseModel):
     date:str
@@ -40,9 +39,31 @@ class Expense(BaseModel):
     category:str
     description:str
 
-class Users(BaseModel):
-    username:str
-    password_hash:str
+class CategorizedTransaction(BaseModel):
+    date: str
+    amount: int
+    category: str
+    description: str
+
+@app.post("/expenses/from-pdf")
+def save_transaction(transaction: CategorizedTransaction):
+    cursor.execute(
+        """
+        INSERT INTO expenses
+        (date, amount, category, description)
+        VALUES (?, ?, ?, ?)
+        """,
+        (
+            transaction.date,
+            transaction.amount,
+            transaction.category,
+            transaction.description
+        )
+    )
+
+    conn.commit()
+
+    return {"message": "saved"}
 
 
 def expense_to_dict(row):
@@ -70,17 +91,108 @@ async def upload_pdf(file: UploadFile = File(...)):
     "text": text
 }
 
+@app.get("/stats")
+def stats():
+    cursor.execute("SELECT SUM(amount) FROM expenses")
+    total = cursor.fetchone()[0]
+
+    cursor.execute("SELECT AVG(amount) FROM expenses")
+    average = cursor.fetchone()[0]
+
+    cursor.execute("SELECT MAX(amount) FROM expenses")
+    highest = cursor.fetchone()[0]
+
+    cursor.execute("SELECT MIN(amount) FROM expenses")
+    lowest = cursor.fetchone()[0]
+
+    cursor.execute(
+        "SELECT category, SUM(amount) FROM expenses GROUP BY category"
+    )
+    categories = cursor.fetchall()
+
+    return {
+        "total": total,
+        "average": average,
+        "highest": highest,
+        "lowest": lowest,
+        "categories": [
+            {
+                "category": row[0],
+                "total": row[1]
+            }
+            for row in categories
+        ]
+    }
+
+@app.get("/stats/category")
+def category_stats():
+    cursor.execute(
+        "SELECT category, SUM(amount) FROM expenses GROUP BY category"
+    )
+
+    rows = cursor.fetchall()
+
+    return [
+        {
+            "category": row[0],
+            "total": row[1]
+        }
+        for row in rows
+    ]
+
+@app.get("/stats/daily")
+def daily_stats():
+    cursor.execute("""
+        SELECT date, SUM(amount)
+        FROM expenses
+        GROUP BY date
+        ORDER BY date
+    """)
+
+    rows = cursor.fetchall()
+
+    return [
+        {
+            "date": row[0],
+            "total": row[1]
+        }
+        for row in rows
+    ]
+
 @app.post("/parse-pdf")
 async def parse_pdf(file: UploadFile = File(...)):
     contents = await file.read()
     pdf = PdfReader(BytesIO(contents))
+
     text = ""
+
     for page in pdf.pages:
         page_text = page.extract_text()
+
         if page_text:
             text += page_text + "\n"
+
     transactions = parse_transactions(text)
+    print("Saving", len(transactions), "transactions")
+    for transaction in transactions:
+        cursor.execute(
+            """
+            INSERT INTO expenses
+            (date, amount, category, description)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                transaction["date"],
+                int(float(transaction["amount"])),
+                "uncategorized",
+                transaction["description"]
+            )
+        )
+
+    conn.commit()
+
     return transactions[:20]
+
 
 @app.get("/expenses")
 def get_Expenses():
@@ -103,27 +215,6 @@ def upload(expense: Expense):
         "description": expense.description
     }
 
-@app.post("/users/signup")
-def make(users: Users):
-    try:
-        cursor.execute("INSERT INTO users (username, password_hash) VALUES (?,?)",
-                    (users.username, users.password_hash))
-        conn.commit()
-        return "user created"
-    except Exception:
-        return "username taken"
-    
-@app.post("/user/login")
-def login(users: Users):
-    cursor.execute("SELECT * FROM users WHERE username =?",
-                   (users.username,))
-    row =cursor.fetchone()
-    if row is None:
-        return "User does not exsit"
-    elif row[2] == users.password_hash:
-        return "login sucessful"
-    else:
-        return "invaild username/password"
 
 
 @app.put("/expenses/{id}")

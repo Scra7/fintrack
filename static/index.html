@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AccountAuditor Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+<h1>AccountAuditor</h1>
+
+<div>
+    <h3 id="total"></h3>
+    <h3 id="average"></h3>
+    <h3 id="highest"></h3>
+    <h3 id="lowest"></h3>
+</div>
+
+<h2>Spending By Category</h2>
+<canvas id="categoryChart"></canvas>
+<canvas id="categoryChart" width="300" height="300"></canvas>
+
+<h2>Daily Spending</h2>
+<canvas id="dailyChart"></canvas>
+<canvas id="dailyChart" width="800" height="300"></canvas>
+
+<script>
+
+async function loadDashboard() {
+
+    const stats = await fetch("/stats");
+    const statsData = await stats.json();
+
+    document.getElementById("total").innerText =
+        "Total: ₹" + statsData.total;
+
+    document.getElementById("average").innerText =
+        "Average: ₹" + Math.round(statsData.average);
+
+    document.getElementById("highest").innerText =
+        "Highest: ₹" + statsData.highest;
+
+    document.getElementById("lowest").innerText =
+        "Lowest: ₹" + statsData.lowest;
+
+    const categoryResponse =
+        await fetch("/stats/category");
+
+    const categoryData =
+        await categoryResponse.json();
+
+    new Chart(
+        document.getElementById("categoryChart"),
+        {
+            type: "pie",
+            data: {
+                labels:
+                    categoryData.map(x => x.category),
+                datasets: [{
+                    data:
+                        categoryData.map(x => x.total)
+                }]
+            }
+        }
+    );
+
+    const dailyResponse =
+        await fetch("/stats/daily");
+
+    const dailyData =
+        await dailyResponse.json();
+
+    new Chart(
+        document.getElementById("dailyChart"),
+        {
+            type: "line",
+            data: {
+                labels:
+                    dailyData.map(x => x.date),
+                datasets: [{
+                    label: "Daily Spending",
+                    data:
+                        dailyData.map(x => x.total)
+                }]
+            }
+        }
+    );
+}
+
+loadDashboard();
+
+</script>
+
+</body>
+</html>
